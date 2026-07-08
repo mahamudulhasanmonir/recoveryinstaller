@@ -35,7 +35,9 @@ recoveryinstaller/
 ├── Install-Recovery.ps1          # Modern PowerShell installer (main script)
 ├── Launch-Installer.bat          # Double-click launcher — runs the PS1 script
 ├── installer recovery.bat        # Original legacy batch script (kept for reference)
-├── recovery.img                  # Recovery image to flash (must be present)
+├── orangefox.img                 # OrangeFox recovery image (optional)
+├── twrp.img                      # TWRP recovery image (optional)
+├── [any].img                     # Drop any extra .img files here — auto-detected
 └── README.md
 ```
 
@@ -48,7 +50,7 @@ recoveryinstaller/
 | OS | Windows 10 or later (recommended) |
 | PowerShell | 5.1 minimum (ships with Windows 10) |
 | fastboot.exe | Place in `bin\win\fastboot.exe` |
-| recovery.img | Place in the root folder alongside the scripts |
+| recovery images | Place one or more `.img` files in the root folder (e.g. `orangefox.img`, `twrp.img`) |
 | USB Debugging | Device must be booted into **Fastboot / Bootloader mode** |
 | USB Driver | Correct ADB / Fastboot driver must be installed on your PC |
 
@@ -57,12 +59,14 @@ recoveryinstaller/
 ## How to Use
 
 1. Place `fastboot.exe` inside the `bin\win\` folder
-2. Place your `recovery.img` in the root folder (same level as the scripts)
+2. Place one or more recovery images in the root folder — name them anything (e.g. `orangefox.img`, `twrp.img`, `shrp.img`)
 3. Boot your Android device into **Fastboot mode** (usually `Volume Down + Power`)
 4. Connect the device to your PC via USB
 5. Double-click **`Launch-Installer.bat`**
 6. The script will:
-   - Verify both files exist
+   - Verify `fastboot.exe` exists
+   - Scan for all `.img` files and list them with sizes
+   - Let you pick which recovery to flash by number
    - Wait up to 60 seconds for the device to be detected
    - Display a device info table
    - Ask you to confirm before flashing
@@ -82,12 +86,13 @@ The main script. Divided into clear sections:
 
 | Section | What it does |
 |---|---|
-| Pre-flight checks | Verifies `fastboot.exe` and `recovery.img` exist |
+| Pre-flight checks | Verifies `fastboot.exe` exists, then scans root folder for all `.img` files |
+| Recovery selector | Numbered menu listing every detected `.img` with size — user picks one |
 | Wait for device | Polls `fastboot devices` every second for up to 60s |
 | Device info table | Reads product, variant, serial, bootloader, battery via `getvar` |
-| Warning | Reminds user of the risk before flashing |
+| Warning | Reminds user of the risk and shows selected recovery name before flashing |
 | User prompt | Y/N confirmation before any destructive action |
-| Flash | Runs `fastboot flash recovery recovery.img` |
+| Flash | Runs `fastboot flash recovery <selected>.img` |
 | Reboot | Runs `fastboot reboot recovery` |
 
 ### `installer recovery.bat` *(legacy)*
@@ -124,6 +129,14 @@ so the window never disappears before you can read the message.
 
 ## Changelog
 
+### v2.1.0
+- Added recovery image selector — auto-detects all `.img` files in the script folder
+- Numbered menu lets user choose between OrangeFox, TWRP, or any other `.img`
+- Color-coded recovery names (OrangeFox = orange, TWRP = blue, others = white)
+- Selected recovery name now shown in device info table, warning, and flash header
+- No longer requires a hardcoded `recovery.img` filename — any `.img` name works
+- Pre-flight check now reports all detected images with individual file sizes
+
 ### v2.0.0
 - Complete rewrite in PowerShell
 - Added animated progress bars
@@ -147,7 +160,7 @@ so the window never disappears before you can read the message.
 Things that will likely be added in future versions:
 
 - [ ] **Multi-device support** — detect and list all connected fastboot devices, let user pick one
-- [ ] **Image selector** — browse and select any `.img` file instead of hardcoded `recovery.img`
+- [x] **Image selector** — browse and select any `.img` file instead of hardcoded `recovery.img`
 - [ ] **Partition selector** — support flashing to `boot`, `vendor_boot`, `dtbo`, and other partitions
 - [ ] **Device compatibility check** — compare `fastboot getvar product` against a known-compatible device list bundled with the image
 - [ ] **Backup before flash** — dump the current recovery partition to a `.img` file before overwriting

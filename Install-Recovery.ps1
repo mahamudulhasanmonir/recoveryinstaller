@@ -23,22 +23,19 @@ try {
     $null   = $k32::SetConsoleMode($handle, $mode -bor 4)
 } catch {}
 
-# ── Bar characters (plain strings — work on PS 5.1) ───────────────────────────
-$BAR_FULL  = "#"   # fallback; overwritten below if console supports Unicode
+# ── Bar characters ────────────────────────────────────────────────────────────
+$BAR_FULL  = "#"
 $BAR_EMPTY = "-"
-
-# Try to use Unicode block characters; if the console can't handle them the
-# assignment simply fails silently and we keep the ASCII fallback above.
 try {
-    $t = [System.Text.Encoding]::UTF8.GetString([byte[]](0xE2,0x96,0x88))  # U+2588 FULL BLOCK
-    $e = [System.Text.Encoding]::UTF8.GetString([byte[]](0xE2,0x96,0x91))  # U+2591 LIGHT SHADE
+    $t = [System.Text.Encoding]::UTF8.GetString([byte[]](0xE2,0x96,0x88))
+    $e = [System.Text.Encoding]::UTF8.GetString([byte[]](0xE2,0x96,0x91))
     if ($t -and $e) { $BAR_FULL = $t; $BAR_EMPTY = $e }
 } catch {}
 
-# ── Colour helpers ────────────────────────────────────────────────────────────
+# ── Helpers ───────────────────────────────────────────────────────────────────
 function Write-Centered {
     param([string]$Text, [ConsoleColor]$Color = [ConsoleColor]::White)
-    $w   = try { $Host.UI.RawUI.WindowSize.Width } catch { 80 }
+    $w = try { $Host.UI.RawUI.WindowSize.Width } catch { 80 }
     if ($w -lt 40) { $w = 80 }
     $pad = [Math]::Max(0, [Math]::Floor(($w - $Text.Length) / 2))
     Write-Host (" " * $pad + $Text) -ForegroundColor $Color
@@ -70,19 +67,17 @@ function Write-TableRow {
     Write-Host $Value -ForegroundColor $ValueColor
 }
 
-# ── Progress bar (one-shot, static) ──────────────────────────────────────────
 function Show-ProgressBar {
     param([int]$Percent, [string]$Label = "", [int]$Width = 40)
     $filled = [Math]::Round($Width * $Percent / 100)
     $empty  = $Width - $filled
-    $bar    = ($BAR_FULL  * $filled) + ($BAR_EMPTY * $empty)
+    $bar    = ($BAR_FULL * $filled) + ($BAR_EMPTY * $empty)
     Write-Host "  " -NoNewline
     Write-Host $bar -NoNewline -ForegroundColor Cyan
     Write-Host (" $($Percent.ToString().PadLeft(3))%  ") -NoNewline -ForegroundColor Yellow
     Write-Host $Label -ForegroundColor DarkGray
 }
 
-# ── Animated progress bar (overwrites current line) ──────────────────────────
 function Show-AnimatedProgress {
     param([string]$Label = "Processing", [int]$DurationMs = 1000, [int]$Width = 40)
     $steps = 25
@@ -91,8 +86,8 @@ function Show-AnimatedProgress {
         $pct    = [int]($s * 100 / $steps)
         $filled = [Math]::Round($Width * $pct / 100)
         $empty  = $Width - $filled
-        $bar    = ($BAR_FULL  * $filled) + ($BAR_EMPTY * $empty)
-        $pctStr = "$pct%".PadLeft(4)
+        $bar    = ($BAR_FULL * $filled) + ($BAR_EMPTY * $empty)
+        $pctStr = "$($pct)%".PadLeft(4)
         $line   = "  $bar $pctStr  $($Label.PadRight(32))"
         try { [Console]::SetCursorPosition(0, [Console]::CursorTop) } catch {}
         Write-Host $line -NoNewline -ForegroundColor Cyan
@@ -101,7 +96,6 @@ function Show-AnimatedProgress {
     Write-Host ""
 }
 
-# ── Spinner frames ────────────────────────────────────────────────────────────
 $script:SpinFrames = @("|", "/", "-", "\")
 $script:SpinIdx    = 0
 function Get-SpinFrame {
@@ -110,7 +104,6 @@ function Get-SpinFrame {
     return $f
 }
 
-# ── Fatal error ───────────────────────────────────────────────────────────────
 function Exit-WithError {
     param([string]$Message)
     Write-Host ""
@@ -147,20 +140,85 @@ Write-Centered "[ PRE-FLIGHT CHECKS ]" Yellow
 Write-Host ""
 
 $fastboot = Join-Path $PSScriptRoot "bin\win\fastboot.exe"
-$recovery = Join-Path $PSScriptRoot "recovery.img"
 
 Show-AnimatedProgress "Locating fastboot binary" 500
 if (-not (Test-Path $fastboot)) {
-    Exit-WithError "fastboot.exe not found at:`n  $fastboot`n`nPlace the binary inside the bin\win\ folder."
+    Exit-WithError ("fastboot.exe not found at:`n  " + $fastboot + "`n`nPlace the binary inside the bin\win\ folder.")
 }
 Write-Status "[OK]" "fastboot.exe" "Found" Green
 
-Show-AnimatedProgress "Locating recovery image" 500
-if (-not (Test-Path $recovery)) {
-    Exit-WithError "recovery.img not found.`nPlace the recovery image in the same folder as this script."
+# Scan for *.img files in the script root
+Show-AnimatedProgress "Scanning for recovery images" 500
+$imgFiles = Get-ChildItem -Path $PSScriptRoot -Filter "*.img" -File | Sort-Object Name
+
+if ($imgFiles.Count -eq 0) {
+    Exit-WithError "No .img files found in the script folder.`nPlace at least one recovery image (e.g. orangefox.img, twrp.img) alongside this script."
 }
-$imgMB = [Math]::Round((Get-Item $recovery).Length / 1MB, 2)
-Write-Status "[OK]" "recovery.img" "Found  ($imgMB MB)" Green
+
+Write-Host ""
+foreach ($f in $imgFiles) {
+    $mb = [Math]::Round($f.Length / 1MB, 2)
+    Write-Status "[OK]" $f.Name ("Found  (" + $mb + " MB)") Green
+}
+
+Write-Host ""
+Write-Rule "-" DarkBlue
+Write-Host ""
+
+# =============================================================================
+#  RECOVERY SELECTOR
+# =============================================================================
+Write-Centered "[ SELECT RECOVERY TO INSTALL ]" Yellow
+Write-Host ""
+Write-Host "  Available recovery images detected:" -ForegroundColor DarkGray
+Write-Host ""
+
+for ($idx = 0; $idx -lt $imgFiles.Count; $idx++) {
+    $f         = $imgFiles[$idx]
+    $mb        = [Math]::Round($f.Length / 1MB, 2)
+    $num       = "[" + ($idx + 1) + "]"
+    $name      = $f.BaseName.ToUpper()
+
+    $nameColor = switch -Wildcard ($f.BaseName.ToLower()) {
+        "*orangefox*" { [ConsoleColor]::DarkYellow }
+        "*twrp*"      { [ConsoleColor]::Blue       }
+        "*shrp*"      { [ConsoleColor]::Magenta    }
+        "*pbrp*"      { [ConsoleColor]::Cyan       }
+        default       { [ConsoleColor]::White      }
+    }
+
+    Write-Host ("    " + $num + " ") -NoNewline -ForegroundColor Yellow
+    Write-Host ($name.PadRight(20))  -NoNewline -ForegroundColor $nameColor
+    Write-Host ($mb.ToString() + " MB") -ForegroundColor DarkGray
+}
+
+Write-Host ""
+
+$selectedImg = $null
+do {
+    $maxN = $imgFiles.Count
+    Write-Host "  Enter number to select (1" -NoNewline -ForegroundColor White
+    if ($maxN -gt 1) { Write-Host ("-" + $maxN) -NoNewline -ForegroundColor Yellow }
+    Write-Host ")   >> " -NoNewline -ForegroundColor Yellow
+    $raw = (Read-Host).Trim()
+
+    if ($raw -match '^\d+$') {
+        $n = [int]$raw
+        if ($n -ge 1 -and $n -le $maxN) {
+            $selectedImg = $imgFiles[$n - 1]
+        }
+    }
+    if (-not $selectedImg) {
+        Write-Host ("  Invalid choice - enter a number between 1 and " + $maxN + ".") -ForegroundColor Red
+    }
+} while (-not $selectedImg)
+
+$recovery = $selectedImg.FullName
+$imgMB    = [Math]::Round($selectedImg.Length / 1MB, 2)
+$imgLabel = $selectedImg.BaseName.ToUpper()
+
+Write-Host ""
+Write-Status "[>>]" "Selected" ($imgLabel + "  (" + $imgMB + " MB)") Cyan
 
 Write-Host ""
 Write-Rule "-" DarkBlue
@@ -180,16 +238,15 @@ $found   = $false
 $device  = ""
 
 for ($i = 1; $i -le $timeout; $i++) {
-    # Check for device
     $raw        = & $fastboot devices 2>&1
     $deviceLine = $raw | Where-Object { $_ -match "\tfastboot" } | Select-Object -First 1
 
     if ($deviceLine) {
-        $device = ($deviceLine -split "\t")[0].Trim()
-        $found  = $true
+        $device  = ($deviceLine -split "\t")[0].Trim()
+        $found   = $true
         $fullBar = ($BAR_FULL * 40)
         try { [Console]::SetCursorPosition(0, [Console]::CursorTop) } catch {}
-        Write-Host "  $fullBar  Device found!            " -ForegroundColor Green
+        Write-Host ("  " + $fullBar + "  Device found!            ") -ForegroundColor Green
         Write-Host ""
         break
     }
@@ -199,7 +256,7 @@ for ($i = 1; $i -le $timeout; $i++) {
     $empty  = 40 - $filled
     $bar    = ($BAR_FULL * $filled) + ($BAR_EMPTY * $empty)
     $spin   = Get-SpinFrame
-    $line   = "  $bar  $spin  $i / ${timeout}s  Scanning...   "
+    $line   = "  " + $bar + "  " + $spin + "  " + $i + " / " + $timeout + "s  Scanning...   "
     try { [Console]::SetCursorPosition(0, [Console]::CursorTop) } catch {}
     Write-Host $line -NoNewline -ForegroundColor DarkCyan
     Start-Sleep -Seconds 1
@@ -237,7 +294,7 @@ Write-TableRow "Variant / SKU"     $variant
 Write-TableRow "Serial Number"     $serialno
 Write-TableRow "Bootloader"        $bootloader
 Write-TableRow "Battery Voltage"   $battery
-Write-TableRow "Recovery Image"    "$imgMB MB"
+Write-TableRow "Selected Recovery" ($imgLabel + "  (" + $imgMB + " MB)")
 
 Write-Host ""
 Write-Rule "-" DarkBlue
@@ -249,11 +306,13 @@ Write-Host ""
 Write-Centered "[!] IMPORTANT WARNING [!]" Yellow
 Write-Host ""
 Write-Host "  Flashing a custom recovery can potentially brick your device." -ForegroundColor Yellow
-Write-Host "  Make sure recovery.img is compatible with: " -NoNewline -ForegroundColor Yellow
+Write-Host "  Make sure " -NoNewline -ForegroundColor Yellow
+Write-Host $imgLabel -NoNewline -ForegroundColor Cyan
+Write-Host " is compatible with: " -NoNewline -ForegroundColor Yellow
 Write-Host $product -ForegroundColor White
 Write-Host ""
 Write-Host "  Steps that will be performed:" -ForegroundColor DarkGray
-Write-Host "    1.  Flash recovery.img  to the recovery partition" -ForegroundColor DarkGray
+Write-Host ("    1.  Flash " + $imgLabel + " to the recovery partition") -ForegroundColor DarkGray
 Write-Host "    2.  Reboot the device directly into the new recovery" -ForegroundColor DarkGray
 Write-Host ""
 
@@ -288,7 +347,7 @@ if ($choice -eq "n") {
 
     $out = & $fastboot reboot 2>&1
     if ($LASTEXITCODE -ne 0) {
-        Exit-WithError "Reboot failed (exit $LASTEXITCODE):`n  $out"
+        Exit-WithError ("Reboot failed (exit " + $LASTEXITCODE + "):`n  " + $out)
     }
 
     Write-Status "[OK]" "Reboot" "Command sent successfully" Green
@@ -306,24 +365,24 @@ if ($choice -eq "n") {
 # =============================================================================
 Write-Rule "-" DarkBlue
 Write-Host ""
-Write-Centered "[ FLASHING RECOVERY IMAGE ]" Cyan
+Write-Centered ("[ FLASHING " + $imgLabel + " ]") Cyan
 Write-Host ""
 
 Write-Host "  Step 1 of 2  -  Writing recovery partition..." -ForegroundColor DarkGray
 Write-Host ""
-Show-AnimatedProgress "Preparing flash sequence" 600
+Show-AnimatedProgress ("Flashing " + $imgLabel) 600
 
 $flashOutput = & $fastboot flash recovery $recovery 2>&1
 $flashExit   = $LASTEXITCODE
 
 Write-Host ""
 if ($flashExit -ne 0) {
-    Exit-WithError "Flash failed (exit $flashExit):`n`n  $flashOutput`n`nCheck that recovery.img is compatible with: $product"
+    Exit-WithError ("Flash failed (exit " + $flashExit + "):`n`n  " + ($flashOutput -join "`n  ") + "`n`nCheck that " + $imgLabel + " is compatible with: " + $product)
 }
 
-Show-ProgressBar -Percent 100 -Label "Recovery partition written successfully"
+Show-ProgressBar -Percent 100 -Label ($imgLabel + " written successfully")
 Write-Host ""
-Write-Status "[OK]" "Flash" "Recovery image written" Green
+Write-Status "[OK]" "Flash" ($imgLabel + " written to recovery partition") Green
 Write-Host ""
 
 # Step 2: Reboot into recovery
@@ -335,7 +394,7 @@ $rebootOutput = & $fastboot reboot recovery 2>&1
 $rebootExit   = $LASTEXITCODE
 
 if ($rebootExit -ne 0) {
-    Exit-WithError "Reboot to recovery failed (exit $rebootExit):`n  $rebootOutput"
+    Exit-WithError ("Reboot to recovery failed (exit " + $rebootExit + "):`n  " + $rebootOutput)
 }
 
 Write-Status "[OK]" "Reboot" "Device rebooting into recovery now" Green
